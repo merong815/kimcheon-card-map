@@ -184,20 +184,29 @@ def parse_table(cells, year, start):
 
 
 def week_of(title):
-    m = re.search(r"\((\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*~\s*(\d{1,2})\.\s*(\d{1,2})\.?\)", title)
+    """제목(또는 첨부 이름)에서 주간 날짜. '2026. 12. 21. ~ 12. 27.', '26. 12. 21. ~', '2026 12 21 ~ 12 27' 모두 읽음."""
+    m = re.search(r"\(\s*(\d{2}|\d{4})[.\s]\s*(\d{1,2})[.\s]\s*(\d{1,2})\.?\s*~\s*(\d{1,2})[.\s]\s*(\d{1,2})\.?\s*\)", title)
     if not m:
         return None
     y = int(m.group(1))
-    start = date(y, int(m.group(2)), int(m.group(3)))
-    end = date(y + (1 if int(m.group(4)) < start.month else 0), int(m.group(4)), int(m.group(5)))
+    if y < 100:            # 담당자가 연도를 두 자리(26.)로 적은 경우
+        y += 2000
+    try:
+        start = date(y, int(m.group(2)), int(m.group(3)))
+        end = date(y + (1 if int(m.group(4)) < start.month else 0), int(m.group(4)), int(m.group(5)))
+    except ValueError:
+        return None
     return start, end
 
 
 def read_post(bidx, title):
     wk = week_of(title)
+    view = fetch(VIEW.format(bidx))
+    if not wk:   # 제목에서 못 읽으면 첨부 이름 '(2026 12 21 ~ 12 27).hwpx'에서 한 번 더
+        an = re.search(r'title="([^"]*\.hwpx?)', view)
+        wk = week_of(an.group(1)) if an else None
     if not wk:
         return None
-    view = fetch(VIEW.format(bidx))
     fm = re.search(r"fn_egov_downFile\('([0-9a-f]+)','([0-9a-f]+)'\)[^>]*title=\"[^\"]*\.hwpx?\"", view) or \
         re.search(r"fn_egov_downFile\('([0-9a-f]+)','([0-9a-f]+)'\)[^>]*title=\"[^\"]*\.hwp", view)
     if not fm:
@@ -228,14 +237,14 @@ def main():
     for bidx, title in posts[:2]:
         title = html.unescape(title).strip()
         wk = week_of(title)
-        if not wk or wk[1] < today:      # 이미 다 지난 주는 건너뜀
+        if wk and wk[1] < today:      # 이미 다 지난 주는 건너뜀(제목에서 못 읽으면 글을 열어 첨부 이름으로 확인)
             continue
         try:
             r = read_post(bidx, title)
         except Exception as e:   # 한 주가 실패해도 다른 주는 살림
             print(f"'{title}' 읽기 실패: {e}")
             r = None
-        if not r:
+        if not r or r[0][1] < today:
             continue
         weeks.append(r[0]); items += r[1]
         src = src or VIEW.format(bidx)
